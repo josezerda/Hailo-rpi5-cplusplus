@@ -229,27 +229,18 @@ public:
         }
         
         if (use_hailo_elements) {
-            // Working Hailo pipeline - no function name, let hailofilter decide
-            if (function_name.empty()) {
-                pipeline_str = 
-                    camera_source + " ! "
-                    "hailonet hef-path=" + model_path + " ! "
-                    "hailofilter so-path=/usr/lib/aarch64-linux-gnu/hailo/tappas/post_processes/libyolo_hailortpp_post.so ! "
-                    "hailooverlay ! "
-                    "videoconvert ! waylandsink";
-            } else {
-                pipeline_str = 
-                    camera_source + " ! "
-                    "hailonet hef-path=" + model_path + " ! "
-                    "hailofilter function-name=" + function_name + " so-path=/usr/lib/aarch64-linux-gnu/hailo/tappas/post_processes/libyolo_hailortpp_post.so ! "
-                    "hailooverlay ! "
-                    "videoconvert ! waylandsink";
-            }
+            // Working Hailo pipeline with explicit names
+            pipeline_str = 
+                camera_source + " ! "
+                "hailonet name=hailo_net hef-path=" + model_path + " ! "
+                "hailofilter name=hailo_filter so-path=/usr/lib/aarch64-linux-gnu/hailo/tappas/post_processes/libyolo_hailortpp_post.so ! "
+                "hailooverlay name=hailo_overlay ! "
+                "videoconvert name=final_convert ! waylandsink";
         } else {
             // Simple pipeline without Hailo for testing
             pipeline_str = 
                 camera_source + " ! "
-                "videoconvert ! waylandsink";
+                "videoconvert name=main_convert ! waylandsink";
         }
         
         std::cout << "Using pipeline: " << pipeline_str << std::endl;
@@ -265,31 +256,95 @@ public:
             return false;
         }
         
+        // Helper function to find element by factory name
+        auto find_element_by_factory = [this](const std::string& factory_name) -> GstElement* {
+            GstIterator* iter = gst_bin_iterate_elements(GST_BIN(pipeline));
+            GValue item = G_VALUE_INIT;
+            GstElement* found_element = nullptr;
+            
+            while (gst_iterator_next(iter, &item) == GST_ITERATOR_OK) {
+                GstElement* element = GST_ELEMENT(g_value_get_object(&item));
+                GstElementFactory* factory = gst_element_get_factory(element);
+                
+                if (factory) {
+                    const gchar* name = gst_plugin_feature_get_name(GST_PLUGIN_FEATURE(factory));
+                    if (name && std::string(name) == factory_name) {
+                        found_element = element;
+                        gst_object_ref(found_element);
+                        g_value_unset(&item);
+                        break;
+                    }
+                }
+                g_value_unset(&item);
+            }
+            
+            gst_iterator_free(iter);
+            return found_element;
+        };
+        
+        // Debug: List all elements in pipeline
+        std::cout << "Pipeline elements:" << std::endl;
+        GstIterator* iter = gst_bin_iterate_elements(GST_BIN(pipeline));
+        GValue item = G_VALUE_INIT;
+        
+        while (gst_iterator_next(iter, &item) == GST_ITERATOR_OK) {
+            GstElement* element = GST_ELEMENT(g_value_get_object(&item));
+            const gchar* element_name = gst_element_get_name(element);
+            GstElementFactory* factory = gst_element_get_factory(element);
+            const gchar* factory_name = factory ? gst_plugin_feature_get_name(GST_PLUGIN_FEATURE(factory)) : "unknown";
+            
+            std::cout << "  - " << element_name << " (" << factory_name << ")" << std::endl;
+            g_value_unset(&item);
+        }
+        gst_iterator_free(iter);
+        
         // Get the appropriate element to attach probe to
-        GstElement* probe_element;
-        const char* probe_element_name;
+        GstElement* probe_element = nullptr;
         
         if (use_hailo_elements) {
-            probe_element_name = "hailofilter0";
+            // Try named element first
+            probe_element = gst_bin_get_by_name(GST_BIN(pipeline), "hailo_filter");
+            if (!probe_element) {
+                // Fallback: find by factory name
+                std::cout << "Named element not found, searching by factory name..." << std::endl;
+                probe_element = find_element_by_factory("hailofilter");
+            }
+            if (!probe_element) {
+                std::cerr << "Could not find hailofilter element" << std::endl;
+                return false;
+            }
         } else {
-            probe_element_name = "videoconvert0";
+            // Try named element first
+            probe_element = gst_bin_get_by_name(GST_BIN(pipeline), "main_convert");
+            if (!probe_element) {
+                // Fallback: find by factory name
+                probe_element = find_element_by_factory("videoconvert");
+            }
+            if (!probe_element) {
+                std::cerr << "Could not find videoconvert element" << std::endl;
+                return false;
+            }
         }
         
-        probe_element = gst_bin_get_by_name(GST_BIN(pipeline), probe_element_name);
-        if (!probe_element) {
-            std::cerr << "Could not find element: " << probe_element_name << std::endl;
-            return false;
-        }
+        std::cout << "Found probe element: " << gst_element_get_name(probe_element) << std::endl;
         
         GstPad* pad = gst_element_get_static_pad(probe_element, "src");
         if (!pad) {
-            std::cerr << "Could not get pad from " << probe_element_name << std::endl;
+            std::cerr << "Could not get src pad from element" << std::endl;
             gst_object_unref(probe_element);
             return false;
         }
         
         // Add probe to the pad
-        gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, app_callback, user_data, nullptr);
+        gulong probe_id = gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, app_callback, user_data, nullptr);
+        if (probe_id == 0) {
+            std::cerr << "Failed to add probe to pad" << std::endl;
+            gst_object_unref(pad);
+            gst_object_unref(probe_element);
+            return false;
+        }
+        
+        std::cout << "Probe added successfully with ID: " << probe_id << std::endl;
         
         gst_object_unref(pad);
         gst_object_unref(probe_element);
