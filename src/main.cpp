@@ -383,6 +383,22 @@ int main(int argc, char* argv[]) {
         } else if (arg == "--libcamera") {
             camera_source = "libcamerasrc";
             std::cout << "Using libcamera source" << std::endl;
+        } else if (arg == "--rtsp" && i + 1 < argc) {
+            std::string url = argv[++i];
+            // TCP es más robusto en LAN; ajusta latency si hace falta
+            camera_source =
+                "rtspsrc location=" + url + " protocols=tcp latency=200 drop-on-latency=true ! "
+                "rtph264depay ! h264parse ! avdec_h264 ! "
+                "videoconvert ! videoscale ! video/x-raw,format=RGB,width=640,height=640";
+            std::cout << "Using RTSP source: " << url << std::endl;
+        } else if (arg == "--ipcam") {
+            // shorthand para tu cámara
+            std::string url = "rtsp://root:Boldt123@10.0.0.3/live1s1.sdp";
+            camera_source =
+                "rtspsrc location=" + url + " protocols=tcp latency=200 drop-on-latency=true ! "
+                "rtph264depay ! h264parse ! avdec_h264 ! "
+                "videoconvert ! videoscale ! video/x-raw,format=RGB,width=640,height=640";
+            std::cout << "Using RTSP source: " << url << std::endl;
         } else if (arg == "--detect" && i + 1 < argc) {
             detection_type = argv[++i];
             std::cout << "Detection type: " << detection_type << std::endl;
