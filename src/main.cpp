@@ -1,3 +1,4 @@
+//2025-09-17 Se incorpora medatada de Hailo
 #include <gst/video/gstvideometa.h>
 
 #include <gst/gst.h>
