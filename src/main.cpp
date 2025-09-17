@@ -1,3 +1,5 @@
+#include <gst/video/gstvideometa.h>
+
 #include <gst/gst.h>
 #include <gst/video/video.h>
 #include <opencv2/opencv.hpp>
